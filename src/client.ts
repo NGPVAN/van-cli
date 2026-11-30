@@ -128,7 +128,7 @@ export class VanApiClient implements VanApiClientLike {
     this.databaseMode = this.bearerToken ? DATABASE_MODE_MY_CAMPAIGN : normalizeApiKeyMode(this.apiKey);
   }
 
-  private async request<T>(method: string, endpoint: string, params?: VanParams, body?: VanPayload): Promise<T> {
+  private async request<T>(method: string, endpoint: string, params?: VanParams, body?: VanPayload | unknown[]): Promise<T> {
     const url = `${this.baseURL}${endpoint}${params ? buildQueryString(params) : ''}`;
     const authHeader = this.bearerToken
       ? `Bearer ${this.bearerToken}`
@@ -184,7 +184,7 @@ export class VanApiClient implements VanApiClientLike {
     }
   }
 
-  private dryRunResult(method: string, endpoint: string, params?: VanParams, body?: VanPayload): unknown {
+  private dryRunResult(method: string, endpoint: string, params?: VanParams, body?: VanPayload | unknown[]): unknown {
     const url = `${this.baseURL}${endpoint}`;
     const result: Record<string, unknown> = { method, url };
     if (params && Object.keys(params).length > 0) result.params = params;
@@ -205,6 +205,12 @@ export class VanApiClient implements VanApiClientLike {
   async put(endpoint: string, data: VanPayload = {}): Promise<unknown> {
     if (this.dryRun) return this.dryRunResult('PUT', endpoint, undefined, data);
     return this.request('PUT', endpoint, undefined, data);
+  }
+
+  // Takes an array body as well as an object, for batch endpoints such as PATCH /people/{vanId}/customFields/batch.
+  async patch(endpoint: string, data: VanPayload | unknown[] = {}): Promise<unknown> {
+    if (this.dryRun) return this.dryRunResult('PATCH', endpoint, undefined, data);
+    return this.request('PATCH', endpoint, undefined, data);
   }
 
   async delete(endpoint: string): Promise<unknown> {

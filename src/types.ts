@@ -21,6 +21,7 @@ export interface VanApiClientLike {
   get: (endpoint: string, params?: VanParams) => Promise<unknown>;
   post: (endpoint: string, data?: VanPayload) => Promise<unknown>;
   put: (endpoint: string, data?: VanPayload) => Promise<unknown>;
+  patch: (endpoint: string, data?: VanPayload | unknown[]) => Promise<unknown>;
   delete: (endpoint: string) => Promise<unknown>;
   getPaginated: (endpoint: string, params?: VanParams) => Promise<unknown>;
   getAllPaginated: (endpoint: string, params?: VanParams, maxResults?: number) => Promise<unknown[]>;

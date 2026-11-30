@@ -2,6 +2,7 @@ const createPeople = require('../../dist/commands/people').default;
 const createEvents = require('../../dist/commands/events').default;
 const createSavedLists = require('../../dist/commands/savedLists').default;
 const createExportJobs = require('../../dist/commands/exportJobs').default;
+const createCustomFields = require('../../dist/commands/customFields').default;
 const createFolders = require('../../dist/commands/folders').default;
 const createContributions = require('../../dist/commands/contributions').default;
 const createSignups = require('../../dist/commands/signups').default;
@@ -49,6 +50,61 @@ describe('command module wiring tests', () => {
 
     expect(client.post).toHaveBeenCalled();
     expect(client.get).toHaveBeenCalled();
+  });
+
+  it('custom-fields list and get send the group type and id only', async () => {
+    const customFields = createCustomFields(client);
+    await customFields.list();
+    await customFields.list({ customFieldsGroupType: ' contributions ', top: 10, fieldType: 'Text' });
+    await customFields.get('157');
+
+    expect(client.get).toHaveBeenNthCalledWith(1, '/customFields', {});
+    expect(client.get).toHaveBeenNthCalledWith(2, '/customFields', { customFieldsGroupType: 'Contributions' });
+    expect(client.get).toHaveBeenNthCalledWith(3, '/customFields/157');
+  });
+
+  it('custom-fields person-value methods build the vanId and personIdType:personId paths', async () => {
+    const customFields = createCustomFields(client);
+    await customFields.getPersonValue('101234', '157');
+    await customFields.getPersonValue({ vanId: 101234, personId: '', personIdType: undefined }, 157);
+    await customFields.getPersonValue({ personId: ' a/b:c ', personIdType: 'DWID' }, 157);
+
+    expect(client.get).toHaveBeenNthCalledWith(1, '/people/101234/customFields/157');
+    expect(client.get).toHaveBeenNthCalledWith(2, '/people/101234/customFields/157');
+    expect(client.get).toHaveBeenNthCalledWith(3, '/people/DWID:a%2Fb%3Ac/customFields/157');
+  });
+
+  it('custom-fields set-value sends only { value }, as a string or null', async () => {
+    const customFields = createCustomFields(client);
+    await customFields.setPersonValue({ vanId: 101234, customFieldId: 999, value: 'ignored', customField: { customFieldId: 1 } }, 157, 42);
+    await customFields.setPersonValue(101234, 158, 'Blue');
+    await customFields.setPersonValue(101234, 160, null);
+
+    expect(client.put).toHaveBeenNthCalledWith(1, '/people/101234/customFields/157', { value: '42' });
+    expect(client.put).toHaveBeenNthCalledWith(2, '/people/101234/customFields/158', { value: 'Blue' });
+    expect(client.put).toHaveBeenNthCalledWith(3, '/people/101234/customFields/160', { value: null });
+  });
+
+  it('custom-fields set-values PATCHes a normalized array from pairs or objects', async () => {
+    client.patch = jest.fn().mockResolvedValue([]);
+    const customFields = createCustomFields(client);
+    await customFields.setPersonValues(101234, ' 157=42, 158 =a=b,160=');
+    await customFields.setPersonValues({ personId: 'X1', personIdType: 'DWID' }, [
+      { customFieldId: '157', value: 42, customField: { customFieldId: 157 } },
+      { customFieldId: 161, value: 'Has, commas' },
+      { customFieldId: 160, value: null },
+    ]);
+
+    expect(client.patch).toHaveBeenNthCalledWith(1, '/people/101234/customFields/batch', [
+      { customFieldId: 157, value: '42' },
+      { customFieldId: 158, value: 'a=b' },
+      { customFieldId: 160, value: null },
+    ]);
+    expect(client.patch).toHaveBeenNthCalledWith(2, '/people/DWID:X1/customFields/batch', [
+      { customFieldId: 157, value: '42' },
+      { customFieldId: 161, value: 'Has, commas' },
+      { customFieldId: 160, value: null },
+    ]);
   });
 
   it('export-jobs create always includes type:4 in the POST body', async () => {
