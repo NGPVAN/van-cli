@@ -69,16 +69,17 @@ async function withNotFoundHint(request: Promise<unknown>): Promise<unknown> {
     if (error instanceof VanApiError && error.status === 404) {
       throw new VanApiError(404, error.data,
         `${error.message}: person or custom field not found. These endpoints only accept editable Contacts custom fields; ` +
-        'a Contributions or Disbursements field returns 404 (check customFieldGroupType and isEditable with: van custom-fields get <id>)');
+        'a field of any other group type (e.g. Contributions, Organizations) returns 404 (check customFieldGroupType and isEditable with: van custom-fields get <id>)');
     }
     throw error;
   }
 }
 
 // VAN takes every value as a string: the option id for dropdown and boolean fields, otherwise the
-// literal value. null clears the field.
+// literal value. null or "" clears the field: VAN rejects "" on dropdown, boolean, date and number
+// fields, and already reads "" back as null on text fields.
 function normalizeValue(value: unknown, label: string): string | null {
-  if (value === null) return null;
+  if (value === null || value === '') return null;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (typeof value === 'string') return value;
   if (value === undefined) {
@@ -88,8 +89,9 @@ function normalizeValue(value: unknown, label: string): string | null {
 }
 
 /**
- * Parse batch values from "12=3,14=hello" (an empty value, as in "12=", clears that field) or
- * from an array of { customFieldId, value }. Only customFieldId and value are kept.
+ * Parse batch values from "12=3,14=hello" (values are trimmed; an empty value, as in "12=",
+ * clears that field) or from an array of { customFieldId, value }, whose values are kept exact.
+ * Only customFieldId and value are kept.
  */
 function parseBatchValues(values: unknown): Array<{ customFieldId: number; value: string | null }> {
   let items;
@@ -106,8 +108,7 @@ function parseBatchValues(values: unknown): Array<{ customFieldId: number; value
       if (separator < 0) {
         throw new VanValidationError(`values must be comma-separated customFieldId=value pairs, got: "${entry.trim()}"`);
       }
-      const value = entry.slice(separator + 1);
-      return { customFieldId: entry.slice(0, separator).trim(), value: value === '' ? null : value };
+      return { customFieldId: entry.slice(0, separator).trim(), value: entry.slice(separator + 1).trim() };
     });
   } else {
     throw new VanValidationError('values is required: comma-separated customFieldId=value pairs, e.g. "12=3,14=hello"');
@@ -174,7 +175,7 @@ const create = function(client: VanApiClientLike) {
      * child fields; use setPersonValues to set both together.
      * @param {number|Object} person - VAN ID, { vanId }, or { personId, personIdType }
      * @param {number} customFieldId - The custom field ID
-     * @param {string|number|null} value - Option id for dropdown and boolean (0/1) fields, otherwise the literal value; null clears it
+     * @param {string|number|null} value - Option id for dropdown and boolean (0/1) fields, otherwise the literal value; null or "" clears it
      * @returns {Promise<Object>} The saved { customField, value }
      */
     async setPersonValue(person, customFieldId, value) {

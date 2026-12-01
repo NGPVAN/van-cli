@@ -79,31 +79,38 @@ describe('command module wiring tests', () => {
     await customFields.setPersonValue({ vanId: 101234, customFieldId: 999, value: 'ignored', customField: { customFieldId: 1 } }, 157, 42);
     await customFields.setPersonValue(101234, 158, 'Blue');
     await customFields.setPersonValue(101234, 160, null);
+    await customFields.setPersonValue(101234, 161, '');
 
     expect(client.put).toHaveBeenNthCalledWith(1, '/people/101234/customFields/157', { value: '42' });
     expect(client.put).toHaveBeenNthCalledWith(2, '/people/101234/customFields/158', { value: 'Blue' });
     expect(client.put).toHaveBeenNthCalledWith(3, '/people/101234/customFields/160', { value: null });
+    expect(client.put).toHaveBeenNthCalledWith(4, '/people/101234/customFields/161', { value: null });
   });
 
   it('custom-fields set-values PATCHes a normalized array from pairs or objects', async () => {
     client.patch = jest.fn().mockResolvedValue([]);
     const customFields = createCustomFields(client);
-    await customFields.setPersonValues(101234, ' 157=42, 158 =a=b,160=');
+    await customFields.setPersonValues(101234, ' 157=42, 158 = a=b ,160= ,162=');
     await customFields.setPersonValues({ personId: 'X1', personIdType: 'DWID' }, [
       { customFieldId: '157', value: 42, customField: { customFieldId: 157 } },
-      { customFieldId: 161, value: 'Has, commas' },
+      { customFieldId: 161, value: ' Has, commas ' },
       { customFieldId: 160, value: null },
+      { customFieldId: 162, value: '' },
     ]);
 
+    // String pairs are trimmed, and an empty value clears.
     expect(client.patch).toHaveBeenNthCalledWith(1, '/people/101234/customFields/batch', [
       { customFieldId: 157, value: '42' },
       { customFieldId: 158, value: 'a=b' },
       { customFieldId: 160, value: null },
+      { customFieldId: 162, value: null },
     ]);
+    // Array values are kept exact, apart from "" clearing.
     expect(client.patch).toHaveBeenNthCalledWith(2, '/people/DWID:X1/customFields/batch', [
       { customFieldId: 157, value: '42' },
-      { customFieldId: 161, value: 'Has, commas' },
+      { customFieldId: 161, value: ' Has, commas ' },
       { customFieldId: 160, value: null },
+      { customFieldId: 162, value: null },
     ]);
   });
 

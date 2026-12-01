@@ -2247,7 +2247,7 @@ Examples:
 
 addPersonOptions(customFieldsCmd
   .command('get-value')
-  .description('Get a person\'s value for one editable Contacts custom field (Contributions and Disbursements fields return 404; see: van custom-fields list)'))
+  .description('Get a person\'s value for one editable Contacts custom field (fields of other group types, e.g. Contributions, return 404; see: van custom-fields list)'))
   .requiredOption('-c, --customFieldId <id>', 'Custom field ID')
   .addHelpText('after', `
 Examples:
@@ -2265,9 +2265,9 @@ Examples:
 
 addPersonOptions(customFieldsCmd
   .command('set-value')
-  .description('Set or clear a person\'s value for one editable Contacts custom field (Contributions and Disbursements fields return 404; see: van custom-fields list). Setting a parent dropdown may clear its child fields; use set-values to set both.'))
+  .description('Set or clear a person\'s value for one editable Contacts custom field (fields of other group types, e.g. Contributions, return 404; see: van custom-fields list). Setting a parent dropdown may clear its child fields; use set-values to set both.'))
   .requiredOption('-c, --customFieldId <id>', 'Custom field ID')
-  .option('--value <value>', 'Option id for dropdown and boolean (0/1) fields, otherwise the literal value (max 175 characters)')
+  .option('--value <value>', 'Option id for dropdown and boolean (0/1) fields, otherwise the literal value (max 175 characters); "" clears the field')
   .option('--clear', 'Clear the field instead of setting --value')
   .addHelpText('after', `
 Examples:
@@ -2297,7 +2297,7 @@ Examples:
 
 addPersonOptions(customFieldsCmd
   .command('set-values')
-  .description('Set or clear a person\'s values for several editable Contacts custom fields in one request (Contributions and Disbursements fields return 404). Unlisted fields are left alone.'))
+  .description('Set or clear a person\'s values for several editable Contacts custom fields in one request (fields of other group types, e.g. Contributions, return 404). Unlisted fields are left alone.'))
   .option('--values <pairs>', 'Comma-separated customFieldId=value pairs; an empty value ("160=") clears that field. Required unless --json supplies "values".')
   .addHelpText('after', `
 Examples:
