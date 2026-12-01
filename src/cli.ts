@@ -408,7 +408,7 @@ function handleError(error: unknown): never {
   }
   if (error instanceof VanApiError) {
     // Keep VAN's full error objects too: code, hint and referenceCode don't fit in the message.
-    const errors = (error.data as { errors?: unknown })?.errors;
+    const errors = error.details;
     emitError(EXIT_API_ERROR, 'VanApiError', error.message, {
       status: error.status,
       ...(Array.isArray(errors) && errors.length > 0 ? { errors } : {}),
