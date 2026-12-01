@@ -2276,11 +2276,19 @@ Examples:
   .action(async (options) => {
     try {
       const merged = mergeJsonOption(options, program.opts());
-      if (merged.clear && merged.value !== undefined && merged.value !== null) {
+      // clear can come from --json, so only a real boolean counts: "false", 1 or {} must not erase the value.
+      if (merged.clear !== undefined && merged.clear !== null && typeof merged.clear !== 'boolean') {
+        emitUsageError(`clear must be true or false, got: ${JSON.stringify(merged.clear)}`);
+      }
+      const clear = merged.clear === true;
+      if (clear && merged.value !== undefined && merged.value !== null) {
         emitUsageError('pass either --value or --clear, not both');
       }
+      if (!clear && merged.value === undefined) {
+        emitUsageError('pass --value, or --clear to clear the field');
+      }
       const api = createCustomFields(lazyClient);
-      const value = merged.clear ? null : merged.value;
+      const value = clear ? null : merged.value;
       outputResult(await api.setPersonValue(merged, merged.customFieldId, value), program.opts());
     } catch (error) {
       handleError(error);
