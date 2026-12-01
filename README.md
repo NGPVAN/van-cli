@@ -138,6 +138,9 @@ van export-jobs get 98765
 van changed-entity-exports resources --pretty
 van changed-entity-exports create --resourceType Contacts --dateChangedFrom 2026-10-01 --requestedFields Prefix,DateCreated
 van changed-entity-exports get 98765 --fields exportJobId,jobStatus,files
+van custom-fields list --fields customFieldId,customFieldName,customFieldTypeId
+van custom-fields set-value --vanId 101234 --customFieldId 157 --value 42
+van custom-fields set-values --vanId 101234 --values 157=42,158=7,160=
 ```
 
 ## Resource support
@@ -165,7 +168,7 @@ const van = new VanApi({ apiKey: process.env.VAN_API_KEY! });
 - `signups`: `list`, `get`, `create`, `update`, `delete`
 - `notes`: `list`, `get`, `create`, `update`, `delete`, `categories`
 - `scores`: `list`, `get`, `getByPerson`
-- `customFields`: `list`, `get`, `getAll`, `setValue`, `getByPerson`, `updateValue`, `removeValue`
+- `customFields`: `list`, `get`, `getPersonValue`, `setPersonValue`, `setPersonValues`
 - `codes`: `supportedEntities`, `list`, `get`, `isDuplicateName`, `create`, `update`, `delete`
 - `targets`: `list`, `get`, `create`, `update`, `delete`, `getPeople`, `addPerson`, `removePerson`, `getAll`
 - `stories`: `get`, `create`
@@ -196,7 +199,7 @@ The CLI currently implements a subset of SDK methods:
 - `signups`: `list`, `create`, `update`, `delete`
 - `scores`: `list`, `get`, `get-by-person`
 - `stories`: `get`, `create`
-- `custom-fields`: `list`
+- `custom-fields`: `list`, `get`, `get-value`, `set-value`, `set-values`
 - `locations`: `list`, `get`, `create`, `find-or-create`, `delete`
 - `targeted-emails`: `list`, `get`
 - `bulk-import`: `list`

@@ -259,6 +259,7 @@ const lazyClient: VanApiClientLike = {
   get: async (...args) => (await getClient()).get(...args),
   post: async (...args) => (await getClient()).post(...args),
   put: async (...args) => (await getClient()).put(...args),
+  patch: async (...args) => (await getClient()).patch(...args),
   delete: async (...args) => (await getClient()).delete(...args),
   getPaginated: async (...args) => (await getClient()).getPaginated(...args),
   getAllPaginated: async (...args) => (await getClient()).getAllPaginated(...args),
@@ -2201,19 +2202,112 @@ storiesCmd
 
 const customFieldsCmd = program
   .command('custom-fields')
-  .description('Manage custom fields');
+  .description('Read custom field definitions, and read and set a person\'s custom field values');
+
+// Identifies the person for the person-value commands: a VAN ID, or an id of another type.
+function addPersonOptions(command: Command): Command {
+  return command
+    .option('-v, --vanId <id>', 'Person VAN ID')
+    .option('--personId <id>', 'Person id of type --personIdType, instead of --vanId')
+    .option('--personIdType <type>', 'Type of --personId, e.g. DWID or an external id type');
+}
 
 customFieldsCmd
   .command('list')
-  .description('List custom fields')
-  .option('--fieldType <type>', 'Field type filter')
-  .option('--top <count>', 'Number of results', val => parseInt(val, 10), 50)
-  .option('--skip <count>', 'Number of results to skip', val => parseInt(val, 10), 0)
+  .description('List custom fields of one group type, with their dropdown options (not paged)')
+  .option('-g, --customFieldsGroupType <type>', 'Contacts (default), Contributions, Disbursements, ...')
+  .addHelpText('after', `
+Examples:
+  $ van custom-fields list --fields customFieldId,customFieldName,customFieldTypeId
+  $ van custom-fields list --customFieldsGroupType Contributions --pretty`)
   .action(async (options) => {
     try {
+      const merged = mergeJsonOption(options, program.opts());
       const api = createCustomFields(lazyClient);
-      const fields = await api.list(options);
-      outputResult(fields, program.opts());
+      outputResult(await api.list(merged), program.opts());
+    } catch (error) {
+      handleError(error);
+    }
+  });
+
+customFieldsCmd
+  .command('get <customFieldId>')
+  .description('Get a custom field by ID, with its dropdown options (availableValues)')
+  .addHelpText('after', `
+Examples:
+  $ van custom-fields get 157 --pretty`)
+  .action(async (customFieldId) => {
+    try {
+      const api = createCustomFields(lazyClient);
+      outputResult(await api.get(customFieldId), program.opts());
+    } catch (error) {
+      handleError(error);
+    }
+  });
+
+addPersonOptions(customFieldsCmd
+  .command('get-value')
+  .description('Get a person\'s value for one editable Contacts custom field (fields of other group types, e.g. Contributions, return 404; see: van custom-fields list)'))
+  .requiredOption('-c, --customFieldId <id>', 'Custom field ID')
+  .addHelpText('after', `
+Examples:
+  $ van custom-fields get-value --vanId 101234 --customFieldId 157
+  $ van custom-fields get-value --personId 8675309 --personIdType DWID --customFieldId 157`)
+  .action(async (options) => {
+    try {
+      const merged = mergeJsonOption(options, program.opts());
+      const api = createCustomFields(lazyClient);
+      outputResult(await api.getPersonValue(merged, merged.customFieldId), program.opts());
+    } catch (error) {
+      handleError(error);
+    }
+  });
+
+addPersonOptions(customFieldsCmd
+  .command('set-value')
+  .description('Set or clear a person\'s value for one editable Contacts custom field (fields of other group types, e.g. Contributions, return 404; see: van custom-fields list). Setting a parent dropdown may clear its child fields; use set-values to set both.'))
+  .requiredOption('-c, --customFieldId <id>', 'Custom field ID')
+  .option('--value <value>', 'Option id for dropdown and boolean (0/1) fields, otherwise the literal value (max 175 characters); "" clears the field')
+  .option('--clear', 'Clear the field instead of setting --value')
+  .addHelpText('after', `
+Examples:
+  $ van custom-fields set-value --vanId 101234 --customFieldId 157 --value 42
+  $ van custom-fields set-value --personId 8675309 --personIdType DWID --customFieldId 160 --clear`)
+  .action(async (options) => {
+    try {
+      const merged = mergeJsonOption(options, program.opts());
+      // clear can come from --json, so only a real boolean counts: "false", 1 or {} must not erase the value.
+      if (merged.clear !== undefined && merged.clear !== null && typeof merged.clear !== 'boolean') {
+        emitUsageError(`clear must be true or false, got: ${JSON.stringify(merged.clear)}`);
+      }
+      const clear = merged.clear === true;
+      if (clear && merged.value !== undefined && merged.value !== null) {
+        emitUsageError('pass either --value or --clear, not both');
+      }
+      if (!clear && merged.value === undefined) {
+        emitUsageError('pass --value, or --clear to clear the field');
+      }
+      const api = createCustomFields(lazyClient);
+      const value = clear ? null : merged.value;
+      outputResult(await api.setPersonValue(merged, merged.customFieldId, value), program.opts());
+    } catch (error) {
+      handleError(error);
+    }
+  });
+
+addPersonOptions(customFieldsCmd
+  .command('set-values')
+  .description('Set or clear a person\'s values for several editable Contacts custom fields in one request (fields of other group types, e.g. Contributions, return 404). Unlisted fields are left alone.'))
+  .option('--values <pairs>', 'Comma-separated customFieldId=value pairs; an empty value ("160=") clears that field. Required unless --json supplies "values".')
+  .addHelpText('after', `
+Examples:
+  $ van custom-fields set-values --vanId 101234 --values 157=42,158=7,160=
+  $ van custom-fields set-values --vanId 101234 --json '{"values":[{"customFieldId":161,"value":"Has, commas"}]}'`)
+  .action(async (options) => {
+    try {
+      const merged = mergeJsonOption(options, program.opts());
+      const api = createCustomFields(lazyClient);
+      outputResult(await api.setPersonValues(merged, merged.values), program.opts());
     } catch (error) {
       handleError(error);
     }

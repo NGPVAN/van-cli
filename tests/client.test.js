@@ -43,6 +43,13 @@ describe('VanApiClient', () => {
     mockFetch.mockResolvedValueOnce(jsonResponse(200, { updated: true }));
     await expect(client.put('/people/1', { lastName: 'B' })).resolves.toEqual({ updated: true });
 
+    mockFetch.mockResolvedValueOnce(jsonResponse(200, [{ customFieldId: 2 }]));
+    await expect(client.patch('/people/1/customFields/batch', [{ customFieldId: 2, value: 'x' }])).resolves.toEqual([{ customFieldId: 2 }]);
+    expect(mockFetch.mock.calls.at(-1)[1]).toEqual(expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify([{ customFieldId: 2, value: 'x' }]),
+    }));
+
     mockFetch.mockResolvedValueOnce(jsonResponse(200, null));
     await expect(client.delete('/people/1')).resolves.toBeNull();
 

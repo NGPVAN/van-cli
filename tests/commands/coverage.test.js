@@ -141,14 +141,17 @@ describe('command modules broad coverage', () => {
     await contrib.create({ vanId: 100, amount: 25, dateReceived: '2026-01-01', designationId: 1, status: 'Approved', paymentType: 'Check' });
     await contrib.update(1, { amount: 30 });
 
+    client.patch = jest.fn().mockResolvedValue([]);
     const customFields = createCustomFields(client);
-    await customFields.list({ top: 10, skip: 2, fieldType: 'Text' });
+    await customFields.list();
+    await customFields.list({ customFieldsGroupType: 'Contributions' });
     await customFields.get(4);
-    await customFields.getAll({ fieldType: 'Text' }, 200);
-    await customFields.setValue(100, 4, 'abc', { source: 'api' });
-    await customFields.getByPerson(100, { top: 10, skip: 1 });
-    await customFields.updateValue(100, 4, 'def', { source: 'api' });
-    await customFields.removeValue(100, 4);
+    await customFields.getPersonValue(100, 4);
+    await customFields.getPersonValue({ personId: 'abc', personIdType: 'DWID' }, 4);
+    await customFields.setPersonValue({ vanId: 100 }, 4, 'abc');
+    await customFields.setPersonValue(100, 4, null);
+    await customFields.setPersonValues(100, '4=abc,5=');
+    await customFields.setPersonValues(100, [{ customFieldId: 4, value: 7 }]);
 
     const email = createTargetedEmails(client);
     await email.list({ top: 10, skip: 1 });
@@ -226,6 +229,62 @@ describe('command modules broad coverage', () => {
     await expect(createChangedEntityExportJobs(client).listFields("")).rejects.toThrow(/resourceType/);
     await expect(createChangedEntityExportJobs(client).listChangeTypes()).rejects.toThrow(/resourceType/);
     await expect(createChangedEntityExportJobs(client).get("abc")).rejects.toThrow(/exportJobId/);
+    await expect(createCustomFields(client).get('abc')).rejects.toThrow(/customFieldId/);
+    await expect(createCustomFields(client).getPersonValue(100)).rejects.toThrow(/customFieldId/);
+    await expect(createCustomFields(client).setPersonValue(100, 4)).rejects.toThrow(/value is required/);
+    await expect(createCustomFields(client).setPersonValues(100)).rejects.toThrow(/values is required/);
+  });
+
+  test('custom fields person-value 404s explain the Contacts-only rule and keep the status', async () => {
+    const { VanApiError } = require('../../dist/errors');
+    const notFound = () => new VanApiError(404, { errors: [{ code: 'NOT_FOUND' }] });
+    client.get.mockRejectedValueOnce(notFound());
+    client.put.mockRejectedValueOnce(notFound());
+    client.patch = jest.fn().mockRejectedValueOnce(notFound());
+    const customFields = createCustomFields(client);
+
+    for (const call of [
+      () => customFields.getPersonValue(100, 1715),
+      () => customFields.setPersonValue(100, 1715, '2'),
+      () => customFields.setPersonValues(100, '1715=2'),
+    ]) {
+      const error = await call().catch(e => e);
+      expect(error).toBeInstanceOf(VanApiError);
+      expect(error.status).toBe(404);
+      expect(error.data).toEqual({ errors: [{ code: 'NOT_FOUND' }] });
+      expect(error.message).toMatch(/only accept editable Contacts custom fields/);
+    }
+
+    client.put.mockRejectedValueOnce(new VanApiError(400, null));
+    await expect(customFields.setPersonValue(100, 157, 'x')).rejects.toThrow(/^VAN API Error: 400$/);
+  });
+
+  test('custom fields validation rules', async () => {
+    client.patch = jest.fn();
+    const customFields = createCustomFields(client);
+
+    await expect(customFields.list({ customFieldsGroupType: 'People' })).rejects.toThrow(/customFieldsGroupType must be one of/);
+    await expect(customFields.getPersonValue(0, 4)).rejects.toThrow(/vanId/);
+    await expect(customFields.getPersonValue({}, 4)).rejects.toThrow(/vanId, or personId with personIdType, is required/);
+    await expect(customFields.getPersonValue({ vanId: 1, personId: 'x', personIdType: 'DWID' }, 4)).rejects.toThrow(/not both/);
+    await expect(customFields.getPersonValue({ personId: 'x' }, 4)).rejects.toThrow(/personIdType/);
+    await expect(customFields.getPersonValue({ personId: 'x', personIdType: 'DW-ID' }, 4)).rejects.toThrow(/personIdType/);
+    await expect(customFields.getPersonValue({ personIdType: 'DWID' }, 4)).rejects.toThrow(/personId is required/);
+    await expect(customFields.setPersonValue(100, 4, true)).rejects.toThrow(/must be a string or number/);
+    await expect(customFields.setPersonValue(100, 4, 'x'.repeat(176))).rejects.toThrow(/175 characters/);
+    await expect(customFields.setPersonValues(100, [])).rejects.toThrow(/at least one/);
+    await expect(customFields.setPersonValues(100, ['x'])).rejects.toThrow(/customFieldId, value/);
+    await expect(customFields.setPersonValues(100, '4')).rejects.toThrow(/customFieldId=value pairs/);
+    await expect(customFields.setPersonValues(100, '4=a,4=b')).rejects.toThrow(/duplicate: 4/);
+    await expect(customFields.setPersonValues(100, 'abc=1')).rejects.toThrow(/customFieldId/);
+    await expect(customFields.setPersonValues(100, [{ customFieldId: 4 }])).rejects.toThrow(/value for custom field 4 is required/);
+
+    // The 175-character cap is the single PUT's validator; the batch endpoint has none.
+    await customFields.setPersonValues(100, [{ customFieldId: 4, value: 'x'.repeat(176) }]);
+
+    expect(client.get).not.toHaveBeenCalled();
+    expect(client.put).not.toHaveBeenCalled();
+    expect(client.patch).toHaveBeenCalledTimes(1);
   });
 
   test('stories create fetches the created story instead of trusting the POST echo', async () => {
