@@ -407,7 +407,12 @@ function handleError(error: unknown): never {
     emitError(EXIT_VALIDATION_ERROR, 'ValidationError', error.message);
   }
   if (error instanceof VanApiError) {
-    emitError(EXIT_API_ERROR, 'VanApiError', error.message, { status: error.status });
+    // Keep VAN's full error objects too: code, hint and referenceCode don't fit in the message.
+    const errors = (error.data as { errors?: unknown })?.errors;
+    emitError(EXIT_API_ERROR, 'VanApiError', error.message, {
+      status: error.status,
+      ...(Array.isArray(errors) && errors.length > 0 ? { errors } : {}),
+    });
   } else if (error instanceof Error) {
     emitError(EXIT_API_ERROR, error.name, error.message);
   } else {

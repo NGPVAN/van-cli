@@ -103,6 +103,26 @@ describe('VanApiClient', () => {
     await expect(noMode.get('/people')).rejects.toBeDefined();
   });
 
+  it('puts VAN\'s error text in the VanApiError message', async () => {
+    const client = new VanApiClient({ apiKey: 'abc|1', maxRetries: 0 });
+
+    mockFetch.mockResolvedValueOnce(jsonResponse(400, { errors: [
+      { code: 'INVALID_PARAMETER', text: "'value' is not a valid option", properties: ['value'] },
+      { code: 'INVALID_PARAMETER', text: 'Child value does not match its parent', properties: [] },
+    ] }));
+    const error = await client.get('/people').catch(e => e);
+    expect(error).toBeInstanceOf(VanApiError);
+    expect(error.status).toBe(400);
+    expect(error.message).toBe("VAN API Error: 400: 'value' is not a valid option (value); Child value does not match its parent");
+
+    // Falls back to the code when there is no text, and to the bare status for any other body.
+    expect(new VanApiError(404, { errors: [{ code: 'NOT_FOUND' }] }).message).toBe('VAN API Error: 404: NOT_FOUND');
+    expect(new VanApiError(502, '<html>Bad Gateway</html>').message).toBe('VAN API Error: 502');
+    expect(new VanApiError(400, { errors: [{}] }).message).toBe('VAN API Error: 400');
+    expect(new VanApiError(400, null).message).toBe('VAN API Error: 400');
+    expect(new VanApiError(400, { errors: [{ text: 'x' }] }, 'custom').message).toBe('custom');
+  });
+
   it('supports bearer token auth without requiring an apiKey', async () => {
     const original = process.env.VAN_API_KEY;
     delete process.env.VAN_API_KEY;
