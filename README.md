@@ -7,12 +7,12 @@ A CLI wrapper for the NGP VAN API.
 ## Requirements
 
 - Node.js 24.22.1+ (current Active LTS; Node.js 20 reached EOL on 2026-04-30). 24.22.1 is the minimum for security reasons: earlier 24.x releases are missing the October 2026 Node.js security fixes, so upgrade if you are on one.
-- `VAN_API_KEY` environment variable, or a profile in `./.van/config` or `~/.van/config`
+- `van auth login`, the `VAN_API_KEY` environment variable, or a profile in `~/.van/config`
 - Optional `VAN_APP_NAME` (defaults to `default_user`)
 
 ## Setup
 
-Pick one of the following. If multiple are present, the resolution order is `--profile` flag > `VAN_PROFILE` env > `VAN_API_KEY` env > `./.van/config` > `~/.van/config`.
+Pick one of the following. If multiple are present, an account from `van auth login` (see [Logging in](#logging-in)) is used first, then `--profile` flag > `VAN_PROFILE` env > `VAN_API_KEY` env > the `[default]` profile in `~/.van/config` (or `VAN_CONFIG_PATH`).
 
 ### Option 1: Environment variables
 
@@ -36,9 +36,11 @@ van people find --lastName Smith --profile mycommittee
 van config set-default mycommittee
 ```
 
+`van config add` keeps the API key in the OS secret store (macOS Keychain, Windows DPAPI, or Linux Secret Service via `secret-tool`) and writes only a reference such as `api_key_store = os:<id>` to the config file. Without a secret store, the key is written to the file. A reference only works on the machine and user account that stored the key, so on a new machine run `van config add` again.
+
 ### Option 3: Edit `~/.van/config` directly
 
-Create `~/.van/config` (or `./.van/config` for a project-local override):
+Create `~/.van/config`. An `api_key` typed into this file is moved into the OS secret store the first time it's used. Files named by `VAN_CONFIG_PATH` are never rewritten, since they may be shared:
 
 ```ini
 [default]
@@ -66,7 +68,7 @@ npm link
 export VAN_API_KEY="your-api-key|1"
 export VAN_APP_NAME="your-app-name"
 
-# or use a project-local ./.van/config first, falling back to ~/.van/config
+# or save a profile with: van config add default --api-key "your-api-key|1"
 
 # 5) Confirm the CLI is available
 van --help
@@ -94,11 +96,7 @@ To make it persistent, add the command for your shell to `~/.zshrc` or `~/.bashr
 
 ## Config files
 
-van-cli resolves config in this order:
-
-1. `VAN_CONFIG_PATH`
-2. `./.van/config` when present in the current working directory
-3. `~/.van/config`
+van-cli reads `VAN_CONFIG_PATH` when set, and `~/.van/config` otherwise. It never reads a `.van/config` from the current directory, so a cloned repository can't supply its own API key. For a project-specific file, point `VAN_CONFIG_PATH` at it.
 
 Example:
 
@@ -113,6 +111,24 @@ app_name = prod-app
 ```
 
 If an API key omits the mode suffix, van-cli assumes MyCampaign (`|1`).
+
+## Logging in
+
+`van auth login` signs in with your ActionID account and stores the session in the OS secret store. A VAN token lasts 4 hours, but the CLI asks VAN again whether you still have CLI access once the last check is 5 minutes old. If an admin turns off CLI access for the committee, or for you, the CLI shows the admin's message and stops within about 5 minutes. If VAN can't be reached, the CLI keeps using the current token until it expires.
+
+`VAN_LOGIN_URL` overrides the login server (default `https://api.securevan.com`). It must use HTTPS.
+
+## Where credentials are stored
+
+| What | Where |
+| --- | --- |
+| Login tokens (refresh, access, and VAN tokens) | The OS secret store: macOS Keychain, Linux Secret Service (`secret-tool`), or on Windows `~/.van/secrets.json` encrypted with DPAPI for your user account |
+| Account details (user, committee, token expiry) | `~/.van/credentials.json`, with no tokens in it |
+| API keys from `van config add` | The OS secret store, referenced from `~/.van/config` |
+
+Without a secret store (for example, a Linux server without `secret-tool`), tokens and keys are written to those files instead, readable only by your user. `van auth logout` revokes the refresh token and deletes the stored tokens; `van config remove` deletes a stored API key.
+
+Any program running as your user can read the secret store, including AI assistants you let run the CLI, so only grant that access to tools you trust.
 
 ## Scripts
 
@@ -212,6 +228,7 @@ The CLI currently implements a subset of SDK methods:
 
 - Retries on transient VAN errors (`429`, `5xx`) with exponential backoff
 - Consistent typed API errors (`VanApiError`)
+- Request paths are checked before sending: a path segment of `.` or `..`, or an encoded `/`, `?` or `#`, fails with `VanValidationError`, so an ID can't redirect a call to another endpoint
 - Pagination helpers (`getPaginated`, `getAllPaginated`)
 - Built-in shell completion generator (`van completion zsh|bash`)
 - Jest coverage thresholds enforced in CI (`jest.config.cjs`)

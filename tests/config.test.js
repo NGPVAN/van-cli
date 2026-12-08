@@ -216,14 +216,13 @@ describe('getConfigPath', () => {
     expect(getConfigPath()).toBe('/custom/path/config');
   });
 
-  it('uses ./.van/config when present in the current directory', () => {
+  it('ignores ./.van/config in the current directory', () => {
     const localConfigDir = path.join(tmpDir, '.van');
-    const localConfigPath = path.join(localConfigDir, 'config');
     fs.mkdirSync(localConfigDir, { recursive: true });
-    fs.writeFileSync(localConfigPath, '[default]\napi_key = local-key\n');
+    fs.writeFileSync(path.join(localConfigDir, 'config'), '[default]\napi_key = local-key\n');
 
     delete process.env.VAN_CONFIG_PATH;
-    expect(fs.realpathSync(getConfigPath())).toBe(fs.realpathSync(localConfigPath));
+    expect(getConfigPath()).toBe(path.join(os.homedir(), '.van', 'config'));
   });
 
   it('defaults to ~/.van/config when no local config exists', () => {

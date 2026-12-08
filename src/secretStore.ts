@@ -10,11 +10,14 @@ const SERVICE = 'van-cli';
 export interface StoredSecrets {
   refreshToken: string;
   vanBearerToken: string;
+  accessToken?: string;
 }
 
+type SecretPayload = object;
+
 interface SecretBackend {
-  set(key: string, secrets: StoredSecrets): Promise<boolean>;
-  get(key: string): Promise<StoredSecrets | null>;
+  set(key: string, secrets: SecretPayload): Promise<boolean>;
+  get(key: string): Promise<any | null>;
   remove(key: string): Promise<void>;
 }
 
@@ -233,14 +236,14 @@ function selectBackend(): SecretBackend | null {
 
 // Returns false when no OS secret store is available — the caller is expected to fall
 // back to storing the secrets itself (e.g. in a 0600 file) in that case.
-export async function saveSecrets(key: string, secrets: StoredSecrets): Promise<boolean> {
+export async function saveSecrets(key: string, secrets: SecretPayload): Promise<boolean> {
   const backend = selectBackend();
   if (!backend || !(await isBackendAvailable())) return false;
   return backend.set(key, secrets);
 }
 
 // Returns null if the OS secret store is unavailable or has no entry for this key.
-export async function loadSecrets(key: string): Promise<StoredSecrets | null> {
+export async function loadSecrets<T = StoredSecrets>(key: string): Promise<T | null> {
   const backend = selectBackend();
   if (!backend || !(await isBackendAvailable())) return null;
   return backend.get(key);

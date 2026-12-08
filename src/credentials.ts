@@ -12,12 +12,25 @@ export interface Account {
   tenantUri: string;
   committeeName: string;
   name?: string;
+  // Identity provider access token, reused for access rechecks until it expires.
+  accessToken?: string;
+  accessTokenExpiry?: string;
+  // When the login server last confirmed this account may use the CLI in its committee.
+  vanBearerCheckedAt?: string;
+  // A denial from the login server, remembered briefly so a turned-off user isn't rechecked on every command.
+  deniedUntil?: string;
+  deniedMessage?: string;
 }
 
 // What's actually persisted to credentials.json. Tokens are omitted here whenever the
 // OS secret store accepts them (see secretStore.ts) — they're present only as a fallback
 // for platforms/environments where no OS store is available.
-type StoredAccount = Omit<Account, 'refreshToken' | 'vanBearerToken'> & Partial<StoredSecrets>;
+type StoredAccount = Omit<Account, keyof StoredSecrets> & Partial<StoredSecrets>;
+
+function splitSecrets(account: Account): { secrets: StoredSecrets; metadata: StoredAccount } {
+  const { refreshToken, vanBearerToken, accessToken, ...metadata } = account;
+  return { secrets: { refreshToken, vanBearerToken, accessToken }, metadata };
+}
 
 export interface CredentialsFile {
   activeAccount: string | null;
@@ -87,6 +100,7 @@ async function hydrateAccount(key: string, stored: StoredAccount): Promise<Accou
     ...stored,
     refreshToken: secrets?.refreshToken ?? '',
     vanBearerToken: secrets?.vanBearerToken ?? '',
+    accessToken: secrets?.accessToken,
   };
 }
 
@@ -148,38 +162,33 @@ export function findAccountMetadataByName(name: string): Pick<Account, 'userName
 export async function addAccount(account: Account): Promise<void> {
   const file = loadCredentialsFile();
   const key = accountKey(account);
-  const { refreshToken, vanBearerToken, ...metadata } = account;
+  const { secrets, metadata } = splitSecrets(account);
 
-  const storedSecurely = await saveSecrets(key, { refreshToken, vanBearerToken });
+  const storedSecurely = await saveSecrets(key, secrets);
   if (!storedSecurely) {
     console.error(
       'Note: no OS secret store is available, so login tokens will be stored in ~/.van/credentials.json (permissions restricted to your user).'
     );
   }
 
-  file.accounts[key] = storedSecurely ? metadata : { ...metadata, refreshToken, vanBearerToken };
+  file.accounts[key] = storedSecurely ? metadata : { ...metadata, ...secrets };
   file.activeAccount = key;
   saveCredentialsFile(file);
 }
 
-export async function updateAccountTokens(
-  key: string,
-  tokens: Pick<Account, 'vanBearerToken' | 'vanBearerTokenExpiry' | 'refreshToken'>
-): Promise<void> {
-  const file = loadCredentialsFile();
-  const existing = file.accounts[key];
+// Merges a change into a stored account (undefined clears a field); `current` skips the secret-store read when its tokens are the latest.
+export async function updateAccount(key: string, patch: Partial<Account>, current?: Account): Promise<void> {
+  const existing = loadCredentialsFile().accounts[key];
   if (!existing) return;
 
-  const { refreshToken, vanBearerToken, ...existingMetadata } = existing;
-  const storedSecurely = await saveSecrets(key, {
-    refreshToken: tokens.refreshToken,
-    vanBearerToken: tokens.vanBearerToken,
-  });
+  const merged = { ...(current ?? await hydrateAccount(key, existing)), ...patch } as Account;
+  const { secrets, metadata } = splitSecrets(merged);
+  const storedSecurely = await saveSecrets(key, secrets);
 
-  file.accounts[key] = storedSecurely
-    ? { ...existingMetadata, vanBearerTokenExpiry: tokens.vanBearerTokenExpiry }
-    : { ...existingMetadata, ...tokens };
-
+  // Re-read so a concurrent change to another account isn't overwritten.
+  const file = loadCredentialsFile();
+  if (!file.accounts[key]) return;
+  file.accounts[key] = storedSecurely ? metadata : { ...metadata, ...secrets };
   saveCredentialsFile(file);
 }
 

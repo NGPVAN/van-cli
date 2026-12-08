@@ -4,10 +4,9 @@ import { version } from '../package.json';
 import { VanApiError, VanValidationError } from './errors';
 import { validatePositiveInt } from './validation';
 import type { VanApiClientLike } from './types';
-import { getProfile, checkConfigPermissions } from './config';
-import VanApiClient, { DEFAULT_LOGIN_URL } from './client';
-import { refreshAccessToken, RefreshRejectedError } from './auth';
-import { fetchVanToken } from './vanToken';
+import { getProfileWithApiKey, checkConfigPermissions } from './config';
+import VanApiClient from './client';
+import { resolveSessionBearer } from './session';
 import {
   getActiveAccount,
   getSoleAccount,
@@ -15,10 +14,7 @@ import {
   findAccountByName,
   findAccountMetadataByName,
   listAccountMetadata,
-  updateAccountTokens,
   accountKey,
-  isBearerTokenExpired,
-  bearerTokenExpiry,
   formatAccountStatus,
   type Account,
 } from './credentials';
@@ -91,12 +87,12 @@ function emitUsageError(message: string): never {
 
 // Resolve API key from: --profile flag > VAN_PROFILE env > VAN_API_KEY env > config [default]
 // Deferred until getClient() so --profile flag is available after parsing.
-function resolveProfile(): { apiKey: string; appName?: string } | null {
+async function resolveProfile(): Promise<{ apiKey: string; appName?: string } | null> {
   const globalOpts = program.opts();
   const profileName = globalOpts.profile || process.env.VAN_PROFILE;
 
   if (profileName) {
-    const profile = getProfile(profileName);
+    const profile = await getProfileWithApiKey(profileName);
     if (!profile || !profile.api_key) {
       emitError(
         EXIT_VALIDATION_ERROR,
@@ -112,7 +108,7 @@ function resolveProfile(): { apiKey: string; appName?: string } | null {
     return { apiKey: process.env.VAN_API_KEY, appName: process.env.VAN_APP_NAME };
   }
 
-  const defaultProfile = getProfile('default');
+  const defaultProfile = await getProfileWithApiKey('default');
   if (defaultProfile?.api_key) {
     return { apiKey: defaultProfile.api_key, appName: defaultProfile.app_name };
   }
@@ -166,52 +162,19 @@ async function resolveBearerToken(): Promise<string | null> {
   const nameLabel = account.name ? ` [${account.name}]` : '';
   console.error(chalk.gray(`Using account: ${formatAccountStatus(account)}${nameLabel}`));
 
-  if (!isBearerTokenExpired(account)) {
-    return account.vanBearerToken;
-  }
-
-  let timer: NodeJS.Timeout;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('timeout')), 15_000);
-  });
-
-  try {
-    const { accessToken, refreshToken } = await Promise.race([
-      refreshAccessToken(account.refreshToken),
-      timeout,
-    ]);
-
-    const tokenData = await Promise.race([
-      fetchVanToken(DEFAULT_LOGIN_URL, accessToken, {
-        userId: account.userId,
-        tenantUri: account.tenantUri,
-      }),
-      timeout,
-    ]);
-
-    if (!tokenData.bearerToken) {
-      // Refresh token rejected (expired or rotated away). User must log in again.
+  const session = await resolveSessionBearer(account);
+  switch (session.status) {
+    case 'ok':
+      return session.bearerToken;
+    case 'denied':
+      console.error(chalk.yellow(session.message));
+      return null;
+    case 'expired':
       console.error(chalk.yellow('Session expired. Run "van auth login" to re-authenticate.'));
       return null;
-    }
-
-    await updateAccountTokens(accountKey(account), {
-      vanBearerToken: tokenData.bearerToken,
-      vanBearerTokenExpiry: bearerTokenExpiry(),
-      refreshToken,
-    });
-
-    return tokenData.bearerToken;
-  } catch (err) {
-    if (err instanceof RefreshRejectedError) {
-      console.error(chalk.yellow('Session expired. Run "van auth login" to re-authenticate.'));
-    } else {
-      const detail = err instanceof Error && err.message === 'timeout' ? 'timed out' : 'hit a network or server error';
-      console.error(chalk.yellow(`Could not refresh your session (${detail}). Try again in a moment, or run "van auth login" if this keeps happening.`));
-    }
-    return null;
-  } finally {
-    clearTimeout(timer!);
+    case 'unavailable':
+      console.error(chalk.yellow(`Could not refresh your session (${session.detail}). Try again in a moment, or run "van auth login" if this keeps happening.`));
+      return null;
   }
 }
 
@@ -229,7 +192,7 @@ async function getClient() {
       return client;
     }
 
-    const resolved = resolveProfile();
+    const resolved = await resolveProfile();
     if (!resolved) {
       emitError(EXIT_AUTH_REQUIRED, 'AuthRequired', 'No credentials found.', {
         hints: [
@@ -2709,13 +2672,15 @@ apiKeyProfilesCmd
 // --- Config ---
 
 import {
-  loadConfig, saveConfig, getConfigPath,
-  addProfile, removeProfile, setDefaultProfile, maskApiKey,
+  loadConfig, getConfigPath,
+  saveProfile, deleteProfile, makeDefaultProfile, maskApiKey, isApiKeyInSecretStore, API_KEY_STORE_FIELD,
 } from './config';
+
+const SECRET_STORE_LABEL = '(in OS secret store)';
 
 const configCmd = program
   .command('config')
-  .description('Manage CLI configuration profiles (./.van/config when present, otherwise ~/.van/config)');
+  .description('Manage CLI configuration profiles (~/.van/config, or VAN_CONFIG_PATH)');
 
 configCmd
   .command('list')
@@ -2729,7 +2694,7 @@ configCmd
     }
     for (const name of names) {
       const p = profiles[name];
-      const key = p.api_key ? maskApiKey(p.api_key) : '(not set)';
+      const key = isApiKeyInSecretStore(p) ? SECRET_STORE_LABEL : p.api_key ? maskApiKey(p.api_key) : '(not set)';
       const app = p.app_name || '(default)';
       const label = name === 'default' ? chalk.green(`[default]`) : `[profile ${name}]`;
       console.log(`${label}  api_key = ${key}  app_name = ${app}`);
@@ -2741,16 +2706,19 @@ configCmd
   .description('Add or update a profile')
   .requiredOption('--api-key <key>', 'API key for this profile')
   .option('--app-name <name>', 'Application name for this profile')
-  .action((name, options) => {
-    addProfile(name, options.apiKey, options.appName);
+  .action(async (name, options) => {
+    const storedSecurely = await saveProfile(name, options.apiKey, { app_name: options.appName });
     console.log(chalk.green(`Profile "${name}" saved.`));
+    if (!storedSecurely) {
+      console.error(chalk.yellow(`No OS secret store is available, so the API key is stored in ${getConfigPath()}.`));
+    }
   });
 
 configCmd
   .command('remove <name>')
   .description('Remove a profile')
-  .action((name) => {
-    if (removeProfile(name)) {
+  .action(async (name) => {
+    if (await deleteProfile(name)) {
       console.log(chalk.green(`Profile "${name}" removed.`));
     } else {
       emitError(EXIT_VALIDATION_ERROR, 'ProfileNotFound', `Profile "${name}" not found.`);
@@ -2760,11 +2728,15 @@ configCmd
 configCmd
   .command('set-default <name>')
   .description('Copy a named profile to [default]')
-  .action((name) => {
-    if (setDefaultProfile(name)) {
-      console.log(chalk.green(`Default profile set to "${name}".`));
-    } else {
-      emitError(EXIT_VALIDATION_ERROR, 'ProfileNotFound', `Profile "${name}" not found.`);
+  .action(async (name) => {
+    try {
+      if (await makeDefaultProfile(name)) {
+        console.log(chalk.green(`Default profile set to "${name}".`));
+      } else {
+        emitError(EXIT_VALIDATION_ERROR, 'ProfileNotFound', `Profile "${name}" not found.`);
+      }
+    } catch (error) {
+      handleError(error);
     }
   });
 
@@ -2780,6 +2752,10 @@ configCmd
     const display: Record<string, string> = {};
     for (const [k, v] of Object.entries(p)) {
       if (v === undefined) continue;
+      if (k === API_KEY_STORE_FIELD) {
+        display.api_key = SECRET_STORE_LABEL;
+        continue;
+      }
       display[k] = k === 'api_key' ? maskApiKey(v) : v;
     }
     console.log(JSON.stringify(display, null, 2));

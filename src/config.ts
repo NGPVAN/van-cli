@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
+import { saveSecrets, loadSecrets, deleteSecrets } from './secretStore';
 
 export interface ProfileData {
   api_key?: string;
@@ -14,17 +16,96 @@ export interface ConfigData {
   [sectionName: string]: ProfileData;
 }
 
+// The working directory is never searched, so a cloned repo can't supply its own API key; use VAN_CONFIG_PATH instead.
 export function getConfigPath(): string {
   if (process.env.VAN_CONFIG_PATH) {
     return process.env.VAN_CONFIG_PATH;
   }
 
-  const localConfigPath = path.join(process.cwd(), '.van', 'config');
-  if (fs.existsSync(localConfigPath)) {
-    return localConfigPath;
+  return path.join(os.homedir(), '.van', 'config');
+}
+
+// A profile whose API key lives in the OS secret store has `api_key_store = os:<id>` in place of api_key.
+export const API_KEY_STORE_FIELD = 'api_key_store';
+const API_KEY_STORE_PREFIX = 'os:';
+
+function apiKeySecretName(id: string): string {
+  return `apikey:${id}`;
+}
+
+function storedKeyId(profile: ProfileData | undefined): string | null {
+  const marker = profile?.[API_KEY_STORE_FIELD];
+  return marker?.startsWith(API_KEY_STORE_PREFIX) ? marker.slice(API_KEY_STORE_PREFIX.length) : null;
+}
+
+export function isApiKeyInSecretStore(profile: ProfileData | undefined): boolean {
+  return storedKeyId(profile) !== null;
+}
+
+// Stores an API key under a new ID, so the config file carries its own reference wherever it moves.
+async function storeApiKey(apiKey: string): Promise<string | null> {
+  const id = crypto.randomBytes(16).toString('hex');
+  return (await saveSecrets(apiKeySecretName(id), { apiKey })) ? `${API_KEY_STORE_PREFIX}${id}` : null;
+}
+
+// Saves a profile with its API key in the OS secret store, or in the file when no store is available.
+export async function saveProfile(name: string, apiKey: string, fields: ProfileData = {}): Promise<boolean> {
+  const marker = await storeApiKey(apiKey);
+  const config = loadConfig();
+  const previousId = storedKeyId(config[name]);
+  const { api_key: _apiKey, [API_KEY_STORE_FIELD]: _marker, ...rest } = fields;
+  config[name] = marker ? { ...rest, [API_KEY_STORE_FIELD]: marker } : { ...rest, api_key: apiKey };
+  saveConfig(config);
+  if (previousId) await deleteSecrets(apiKeySecretName(previousId));
+  return marker !== null;
+}
+
+// Returns the profile with its API key filled in, moving a plaintext key in ~/.van/config into the OS secret store.
+export async function getProfileWithApiKey(name = 'default'): Promise<ProfileData | undefined> {
+  const config = loadConfig();
+  const profile = config[name];
+  if (!profile) return undefined;
+
+  const id = storedKeyId(profile);
+  if (id) {
+    const secret = await loadSecrets<{ apiKey?: string }>(apiKeySecretName(id));
+    if (!secret?.apiKey) {
+      throw new Error(`The API key for profile "${name}" is missing from the OS secret store. Run "van config add ${name} --api-key <key>" again.`);
+    }
+    const { [API_KEY_STORE_FIELD]: _marker, ...rest } = profile;
+    return { ...rest, api_key: secret.apiKey };
   }
 
-  return path.join(os.homedir(), '.van', 'config');
+  // A VAN_CONFIG_PATH file may be shared with other machines, so only the default file is migrated.
+  if (profile.api_key && !process.env.VAN_CONFIG_PATH) {
+    const marker = await storeApiKey(profile.api_key);
+    if (marker) {
+      const { api_key: apiKey, ...rest } = profile;
+      config[name] = { ...rest, [API_KEY_STORE_FIELD]: marker };
+      saveConfig(config);
+      process.stderr.write(`Moved the API key for profile "${name}" from ${getConfigPath()} into the OS secret store.\n`);
+      return { ...rest, api_key: apiKey };
+    }
+  }
+
+  return profile;
+}
+
+// Removes a profile and any API key it kept in the OS secret store.
+export async function deleteProfile(name: string): Promise<boolean> {
+  const id = storedKeyId(loadConfig()[name]);
+  const removed = removeProfile(name);
+  if (removed && id) await deleteSecrets(apiKeySecretName(id));
+  return removed;
+}
+
+// Copies a profile to [default], giving [default] its own copy of a stored API key.
+export async function makeDefaultProfile(name: string): Promise<boolean> {
+  const source = await getProfileWithApiKey(name);
+  if (!source) return false;
+  if (!source.api_key) return setDefaultProfile(name);
+  await saveProfile('default', source.api_key, source);
+  return true;
 }
 
 export function parseIni(text: string): ConfigData {

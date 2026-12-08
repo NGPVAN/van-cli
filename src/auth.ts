@@ -168,6 +168,7 @@ async function exchangeCodeForTokens(
 export interface PkceFlowResult {
   accessToken: string;
   refreshToken: string;
+  expiresIn: number;
 }
 
 export async function runPkceFlow(): Promise<PkceFlowResult> {
@@ -209,6 +210,7 @@ export async function runPkceFlow(): Promise<PkceFlowResult> {
   return {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
+    expiresIn: tokens.expires_in,
   };
 }
 
@@ -302,13 +304,11 @@ export async function runDeviceCodeFlow(): Promise<PkceFlowResult> {
   return {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
+    expiresIn: tokens.expires_in,
   };
 }
 
-export interface RefreshResult {
-  accessToken: string;
-  refreshToken: string;
-}
+export type RefreshResult = PkceFlowResult;
 
 // Thrown only when the identity provider has actually rejected the refresh token (expired,
 // revoked, or not rotated) — as opposed to a network blip or server error — so callers can
@@ -351,6 +351,7 @@ export async function refreshAccessToken(refreshToken: string): Promise<RefreshR
   return {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token,
+    expiresIn: tokens.expires_in,
   };
 }
 

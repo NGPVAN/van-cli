@@ -31,7 +31,7 @@ const create = function(client: VanApiClientLike) {
      * @returns {Promise<Object>} Email object
      */
     async get(foreignMessageId) {
-      return client.get(`/email/message/${foreignMessageId}`);
+      return client.get(`/email/message/${encodeURIComponent(String(foreignMessageId))}`);
     },
   };
 };

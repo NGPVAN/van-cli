@@ -1,9 +1,9 @@
 import chalk from 'chalk';
 import { version } from '../package.json';
-import { VanApiError } from './errors';
+import { VanApiError, VanValidationError } from './errors';
 import type { VanApiClientLike, VanApiClientOptions, VanParams, VanPayload } from './types';
 
-export const DEFAULT_LOGIN_URL = process.env.DEFAULT_LOGIN_URL ?? 'https://api.securevan.com';
+export const DEFAULT_LOGIN_URL = process.env.VAN_LOGIN_URL ?? 'https://api.securevan.com';
 const DEFAULT_BASE_URL = 'https://api.securevan.com/v4';
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RETRIES = 3;
@@ -63,6 +63,27 @@ function normalizeApiKeyMode(apiKey: string): number {
   }
 
   return DATABASE_MODE_MY_CAMPAIGN;
+}
+
+// RFC 3986 path-segment characters, which never include "/", "?" or "#".
+const SAFE_SEGMENT = /^[A-Za-z0-9\-._~!$&'()*+,;=:@%]+$/;
+
+// Rejects endpoints that could leave the intended API path, such as an ID of "../../people/1".
+export function assertSafeEndpoint(endpoint: string): void {
+  if (typeof endpoint !== 'string' || !endpoint.startsWith('/')) {
+    throw new VanValidationError(`Invalid API path: ${String(endpoint)}`);
+  }
+  for (const segment of endpoint.slice(1).replace(/\/$/, '').split('/')) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new VanValidationError(`Invalid API path: ${endpoint}`);
+    }
+    if (!SAFE_SEGMENT.test(segment) || decoded === '.' || decoded === '..' || /[/\\?#]/.test(decoded)) {
+      throw new VanValidationError(`Invalid API path: ${endpoint}`);
+    }
+  }
 }
 
 function buildQueryString(params: VanParams): string {
@@ -129,6 +150,7 @@ export class VanApiClient implements VanApiClientLike {
   }
 
   private async request<T>(method: string, endpoint: string, params?: VanParams, body?: VanPayload | unknown[]): Promise<T> {
+    assertSafeEndpoint(endpoint);
     const url = `${this.baseURL}${endpoint}${params ? buildQueryString(params) : ''}`;
     const authHeader = this.bearerToken
       ? `Bearer ${this.bearerToken}`
@@ -185,6 +207,7 @@ export class VanApiClient implements VanApiClientLike {
   }
 
   private dryRunResult(method: string, endpoint: string, params?: VanParams, body?: VanPayload | unknown[]): unknown {
+    assertSafeEndpoint(endpoint);
     const url = `${this.baseURL}${endpoint}`;
     const result: Record<string, unknown> = { method, url };
     if (params && Object.keys(params).length > 0) result.params = params;

@@ -1,6 +1,6 @@
 import { DEFAULT_LOGIN_URL } from '../client';
 import { runPkceFlow, runDeviceCodeFlow } from '../auth';
-import { fetchVanToken, type VanUser, type VanTenant } from '../vanToken';
+import { bearerForTenant, fetchVanToken, type VanUser, type VanTenant } from '../vanToken';
 import {
   addAccount,
   bearerTokenExpiry,
@@ -64,7 +64,8 @@ async function selectUserAndCommittee(users: VanUser[], committee?: string): Pro
 export async function runLogin(name?: string, committee?: string, deviceCode?: boolean): Promise<void> {
   console.log('Logging in to VAN...');
 
-  const { accessToken, refreshToken } = deviceCode ? await runDeviceCodeFlow() : await runPkceFlow();
+  const { accessToken, refreshToken, expiresIn } = deviceCode ? await runDeviceCodeFlow() : await runPkceFlow();
+  const loggedInAt = Date.now();
 
   const tokenData = await fetchVanToken(DEFAULT_LOGIN_URL, accessToken);
   const users = tokenData.users ?? [];
@@ -82,7 +83,7 @@ export async function runLogin(name?: string, committee?: string, deviceCode?: b
     const only = allCombos[0];
     selectedUser = only.u;
     selectedTenant = only.t;
-    vanBearerToken = tokenData.bearerToken;
+    vanBearerToken = bearerForTenant(tokenData, only.u.userId, only.t.tenantUri);
   } else {
     const { user, tenant } = await selectUserAndCommittee(users, committee);
     selectedUser = user;
@@ -92,10 +93,7 @@ export async function runLogin(name?: string, committee?: string, deviceCode?: b
       userId: user.userId,
       tenantUri: tenant.tenantUri,
     });
-    if (!filtered.bearerToken) {
-      throw new Error('Authentication failed. Please try again or contact support.');
-    }
-    vanBearerToken = filtered.bearerToken;
+    vanBearerToken = bearerForTenant(filtered, user.userId, tenant.tenantUri);
   }
 
   const resolvedName = name ?? selectedTenant.committeeName
@@ -107,6 +105,9 @@ export async function runLogin(name?: string, committee?: string, deviceCode?: b
     refreshToken,
     vanBearerToken,
     vanBearerTokenExpiry: bearerTokenExpiry(),
+    vanBearerCheckedAt: new Date(loggedInAt).toISOString(),
+    accessToken,
+    accessTokenExpiry: new Date(loggedInAt + expiresIn * 1000).toISOString(),
     userId: selectedUser.userId,
     userName: selectedUser.userName,
     tenantUri: selectedTenant.tenantUri,
